@@ -109,7 +109,7 @@ omitir_campos:
 semaforo:
   ALTO:  {color: "70AD47", texto: "Nivel de cumplimiento del 100% por parte del responsable."}
   ODM:   {color: "00B0F0", texto: "Oportunidad de Mejora. Nivel de cumplimiento al 90%, requiere acciones para funcionamiento adecuado."}
-  MEDIO: {color: "FFC000", texto: "Nivel de cumplimiento del 70% por parte del responsable."}
+  MEDIO: {color: "FFFF00", texto: "Nivel de cumplimiento del 70% por parte del responsable."}
   BAJO:  {color: "C00000", texto: "Nivel de cumplimiento del 50% por parte del responsable."}
 
 textos_fijos:
