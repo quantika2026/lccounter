@@ -189,6 +189,11 @@ def test_enfasis_del_excel(corrida):
 
 def test_linea_de_tendencia(corrida):
     _, prs = corrida
-    n = sum(1 for s in prs.slides for sh in s.shapes if getattr(sh, "has_chart", False) and sh.has_chart
-            and sh.chart._chartSpace.xpath(".//c:trendline"))
-    assert n >= 2
+    # liquidez y cartera llevan tendencia solo si la serie tiene tres meses o más: Picasso oculta ene–jul,
+    # así que hoy sus series son dic-25 y ago-26 y la tendencia sería la misma recta (se omite)
+    lineas = [sh.chart for s in prs.slides for sh in s.shapes if getattr(sh, "has_chart", False) and sh.has_chart
+              and sh.chart.chart_title.has_text_frame
+              and sh.chart.chart_title.text_frame.text in ("Equivalente al efectivo positivo", "Evolución de la cartera")]
+    assert len(lineas) == 2
+    for ch in lineas:
+        assert bool(ch._chartSpace.xpath(".//c:trendline")) == (len(list(ch.plots[0].categories)) >= 3)

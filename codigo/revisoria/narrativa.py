@@ -82,13 +82,19 @@ class Redactor:
 def texto_liquidez(m: dict) -> str:
     L = m["liquidez"]
     serie = L["serie"]
-    minimo = min(serie, key=lambda x: x["valor"]) if serie else None
+    # «punto más bajo del año»: solo entre los meses del año (el cierre anterior es referencia, no mes del
+    # año) y solo si hay una serie de verdad (con dos puntos no hay «punto más bajo» que contar)
+    per = str(m["meta"].get("periodo") or max((x["periodo"] for x in serie), default=""))
+    del_anio = [x for x in serie if x["periodo"][:4] == per[:4]]
+    minimo = min(del_anio, key=lambda x: x["valor"]) if len(serie) >= 3 and del_anio else None
     t = (f"El equivalente al efectivo positivo cierra {m['meta']['periodo_etiqueta'].lower()} en "
          f"{pesos(L['total'])}, frente a {pesos(L['total_cierre'])} al cierre de "
          f"{m['meta']['cierre_corto']}.")
     if minimo and minimo["valor"] < 0:
         t += (f" El punto más bajo del año fue {pesos(minimo['valor'])} en {Periodo.desde_texto(minimo['periodo']).corto}, "
               "cuando las obligaciones superaron el disponible.")
+    elif L.get("total") is not None and L["total"] < 0:
+        t += " Al corte, las obligaciones de corto plazo superan el disponible."
     return t
 
 

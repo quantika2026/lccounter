@@ -406,7 +406,9 @@ class Informe:
             serie.marker.format.fill.solid()
             serie.marker.format.fill.fore_color.rgb = colores[k % len(colores)]
             serie.marker.format.line.color.rgb = colores[k % len(colores)]
-        if tendencia is not None:
+        # con dos puntos la tendencia lineal es la misma recta de la serie: queda una raya roja encima
+        # de la azul que no aporta nada. Solo se traza desde tres meses.
+        if tendencia is not None and len(categorias) >= 3:
             self._tendencia(ch.plots[0].series[tendencia])
         posiciones = [XL_LABEL_POSITION.BELOW, XL_LABEL_POSITION.ABOVE] if len(series) > 1 else [XL_LABEL_POSITION.ABOVE]
         for k, serie in enumerate(ch.plots[0].series):
