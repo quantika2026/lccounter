@@ -194,8 +194,122 @@ def _leer_auditoria(lib: Libro, ws, bloque_hoja, campos: list, notas: list):
 RX_ACTA = re.compile(r"^\s*(\d{1,3})\s+(.*)$", re.S)
 
 
+def _cols_encabezado_actas(ws, r: int) -> dict | None:
+    """Columnas de un encabezado de tabla de actas en la fila r ({acta, fecha, temas, firma_presidente,
+    firma_administracion} → número de columna), o None si la fila no es un encabezado de actas.
+    Reconoce «No ACTA», «N. acta y fecha», «FECHA», «TEMAS», «Observación», «Firma Presidente», «Firmas», etc."""
+    cols: dict[str, int] = {}
+    temas_pref = None
+    for c in range(1, min(ws.max_column, 25) + 1):
+        v = ws.cell(r, c).value
+        if not isinstance(v, str) or len(v.strip()) > 40:
+            continue
+        t = norm(v).strip(" .:")
+        if not t:
+            continue
+        if "firma" in t:
+            if "presidente" in t or t in ("firma", "firmas") and "firma_presidente" not in cols:
+                cols.setdefault("firma_presidente", c)
+            elif "adm" in t:
+                cols["firma_administracion"] = c          # «Firma Admón.» manda sobre «Firma secretario»
+            elif "secretari" in t:
+                cols.setdefault("firma_administracion", c)
+        elif re.match(r"(n[o°º]?\.?\s*(de\s+)?acta|numero|acta\b)", t):
+            cols.setdefault("acta", c)
+        elif t.startswith("fecha"):
+            cols.setdefault("fecha", c)
+        else:
+            pref = next((i for i, k in enumerate(("tema", "asunto", "orden del dia", "decisiones", "observacion"))
+                         if t.startswith(k)), None)
+            if pref is not None and (temas_pref is None or pref < temas_pref):
+                cols["temas"], temas_pref = c, pref
+    if "temas" in cols and ("acta" in cols or "fecha" in cols):
+        fp = cols.get("firma_presidente")
+        if fp and "firma_administracion" not in cols and ws.cell(r, fp + 1).value in (None, ""):
+            cols["firma_administracion"] = fp + 1     # «Firmas» combinada sobre dos columnas (presidente | admón.)
+        return cols
+    return None
+
+
+def _titulo_bloque(ws, r: int, cols: dict) -> str:
+    """Texto del título que está justo encima del encabezado de la tabla (hasta 3 filas arriba)."""
+    c0, c1 = min(cols.values()), max(cols.values())
+    for rr in range(r - 1, max(0, r - 4), -1):
+        txt = " ".join(_txt(ws.cell(rr, c).value) for c in range(max(1, c0 - 1), c1 + 1)).strip()
+        if txt:
+            return txt
+    return ""
+
+
+def _actas_por_encabezado(ws, exigir_consejo: bool) -> list[dict] | None:
+    """Actas de consejo de los bloques de la hoja que tienen encabezado de actas. Un bloque titulado de asamblea
+    se omite; si `exigir_consejo`, solo cuentan los bloques cuyo título (o el nombre de la hoja) dice «consejo».
+    None si la hoja no tiene ningún encabezado de actas."""
+    actas, hubo = [], False
+    r, ultima = 1, ws.max_row
+    ocultas = {f for f, d in ws.row_dimensions.items()   # filas ocultas: vacías al leer, no cortan la tabla
+               if d.hidden or (d.customHeight and d.ht == 0)}
+    while r <= ultima:
+        cols = _cols_encabezado_actas(ws, r)
+        if not cols:
+            r += 1
+            continue
+        hubo = True
+        titulo = norm(_titulo_bloque(ws, r, cols))
+        es_asamblea = "asamblea" in titulo and "consejo" not in titulo
+        es_consejo = "consejo" in titulo or ("consejo" in norm(ws.title) and "asamblea" not in titulo)
+        tomar = not es_asamblea and (es_consejo or not exigir_consejo)
+        vacias, rr = 0, r + 1
+        while rr <= ultima and vacias < 3:
+            if _cols_encabezado_actas(ws, rr):
+                break
+            val = {k: ws.cell(rr, c).value for k, c in cols.items()}
+            a, f, temas = val.get("acta"), val.get("fecha"), _txt(val.get("temas"))
+            if a in (None, "") and f in (None, "") and not temas:
+                vacias += rr not in ocultas
+                rr += 1
+                continue
+            vacias = 0
+            # una fila sin fecha cuenta como acta solo si trae número (p. ej. «16»), no si es «Anexo»
+            if tomar and temas and (f not in (None, "") or re.search(r"\d", _txt(a))):
+                numero, fecha_txt, anio = parse_acta(a if a is not None else "", f)
+                col = cols.get("acta") or cols.get("fecha")
+                actas.append({"numero": numero, "fecha": fecha_txt, "anio": anio, "temas": temas,
+                              "firma_presidente": _txt(val.get("firma_presidente")),
+                              "firma_administracion": _txt(val.get("firma_administracion")),
+                              "fuente": f"{ws.title}!{ws.cell(rr, col).column_letter}{rr}", "_fila": rr})
+            rr += 1
+        r = rr
+    return actas if hubo else None
+
+
 def extraer_actas_consejo(lib: Libro, p: Periodo) -> dict:
-    ws = lib.hoja("ACTAS DE CONSEJO")
+    """Actas de consejo del año. Primero en la hoja de actas de consejo (por mapa o por nombre); si el cliente no la
+    tiene o ahí no hay actas, se buscan en cualquier hoja visible del Excel los bloques titulados de consejo
+    (p. ej. una hoja «ACTAS» con asamblea y consejo, o una hoja de revisión documental)."""
+    try:
+        ws = lib.hoja("ACTAS DE CONSEJO")
+    except KeyError as e:
+        ws, error = None, e
+    if ws is not None:
+        actas = _actas_por_encabezado(ws, exigir_consejo=False)
+        if actas is None:                            # hoja sin encabezado reconocible: lectura por posición (C:F)
+            actas = _actas_por_posicion(ws)
+        if actas:
+            return actas_del_anio(actas, p)
+    encontradas = []
+    for otra in lib.valores.worksheets:
+        if ws is not None and otra.title == ws.title:
+            continue
+        encontradas += _actas_por_encabezado(otra, exigir_consejo=True) or []
+    if encontradas:
+        return actas_del_anio(encontradas, p)
+    if ws is None:
+        raise error
+    return actas_del_anio([], p)
+
+
+def _actas_por_posicion(ws) -> list[dict]:
     actas = []
     for r in range(1, ws.max_row + 1):
         a = ws.cell(r, 3).value
@@ -206,7 +320,7 @@ def extraer_actas_consejo(lib: Libro, p: Periodo) -> dict:
         actas.append({"numero": numero, "fecha": fecha_txt, "anio": anio, "temas": temas,
                       "firma_presidente": _txt(ws.cell(r, 5).value), "firma_administracion": _txt(ws.cell(r, 6).value),
                       "fuente": f"{ws.title}!C{r}", "_fila": r})
-    return actas_del_anio(actas, p)
+    return actas
 
 
 def parse_acta(a, fecha=None) -> tuple[str, str, int | None]:

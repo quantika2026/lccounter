@@ -453,11 +453,11 @@ class InformeCompleto(Informe):
         A = self.doc.get("actas_consejo") or {}
         cs = self.campos(item.get("campo")) if item.get("campo") else []
         if not A.get("actas"):
-            self.avisos.append("Sin actas de consejo del año en la hoja ACTAS DE CONSEJO.")
+            self.avisos.append("Sin actas de consejo del año en el Excel (se buscó en todas las hojas).")
             self.d_sin_datos(
                 item.get("titulo", "Libros Actas de Consejo de Administración"),
                 f"Revisión de actas del año {self.p.anio}",
-                "La hoja ACTAS DE CONSEJO no contiene actas para revisar temas, fechas y firmas."
+                "El Excel no contiene actas de consejo del año para revisar temas, fechas y firmas."
             )
             return
         norma = " · ".join(n for c in cs for n in c["normatividad"]) or "la Ley 675 de 2001"
