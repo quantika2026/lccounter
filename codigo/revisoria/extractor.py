@@ -35,6 +35,70 @@ def _bloque_conceptos(ws, fila_ini: int, fila_fin: int, col_act: int, col_ref: i
     return filas
 
 
+
+# ------------------------------------------------- serie de la gráfica del Excel
+
+def _celdas_ref(wb, ref: str):
+    """Valores (en orden) del rango al que apunta una serie de gráfica: «'CUADRO EFECTIVO'!$P$5:$P$15»."""
+    from openpyxl.utils.cell import range_boundaries
+    if not ref or "!" not in ref:
+        return None
+    hoja, rango = ref.rsplit("!", 1)
+    hoja = hoja.strip("'").replace("''", "'")
+    if hoja not in wb.sheetnames:
+        return None
+    ws = wb[hoja]
+    c1, f1, c2, f2 = range_boundaries(rango.replace("$", ""))
+    return [ws.cell(f, c).value for f in range(f1, f2 + 1) for c in range(c1, c2 + 1)]
+
+
+def serie_grafica_excel(wb, hoja: str, p: Periodo):
+    """Serie mensual de la gráfica de líneas que el cliente tiene en la hoja (p. ej. la de liquidez en CUADRO EFECTIVO).
+    Lee las celdas a las que apunta la gráfica (solo lo visible: lo oculto llega vacío), meses del cierre anterior al
+    corte. Devuelve (serie ordenada, rango de origen) de la serie con más meses, o None si no hay gráfica con 3+."""
+    from .lectores import periodo_celda
+    if hoja not in wb.sheetnames:
+        return None
+    mejor = None
+    for ch in getattr(wb[hoja], "_charts", []):
+        if type(ch).__name__ not in ("LineChart", "LineChart3D"):
+            continue
+        for s in ch.series:
+            ref_v = s.val.numRef.f if s.val is not None and s.val.numRef is not None else None
+            cat = s.cat.numRef or s.cat.strRef if s.cat is not None else None
+            vals, cats = _celdas_ref(wb, ref_v), _celdas_ref(wb, cat.f if cat is not None else None)
+            if not vals or not cats or len(vals) != len(cats):
+                continue
+            puntos = {}
+            for c, v in zip(cats, vals):
+                per = periodo_celda(c)
+                if per and es_numero(v) and p.cierre_anterior().clave <= per.clave <= p.clave:
+                    puntos.setdefault(per.clave, float(v))
+            if len(puntos) >= 3 and (mejor is None or len(puntos) > len(mejor[0])):
+                mejor = ([{"periodo": k, "valor": puntos[k]} for k in sorted(puntos)], ref_v)
+    return mejor
+
+
+def _liquidez_con_grafica(lib: Libro, L: dict | None, p: Periodo) -> dict | None:
+    """Si la hoja de liquidez trae su propia gráfica de evolución, el informe muestra esa misma serie (decisión del
+    usuario, 6-dic-2026: «que salga la gráfica de la hoja CUADRO EFECTIVO»). Se usa solo si tiene más meses que la
+    fila total visible. Si el valor del corte en la gráfica no coincide con el total de la tabla, queda anotado."""
+    if not L or not L.get("_hoja"):
+        return L
+    try:
+        g = serie_grafica_excel(lib.valores, L["_hoja"], p)
+    except Exception:                                   # gráfica con referencias raras: se queda la serie de la tabla
+        return L
+    if not g or len(g[0]) <= len(L.get("serie") or []):
+        return L
+    serie, ref = g
+    L = {**L, "serie": serie, "fuente_serie": ref}
+    corte = next((x["valor"] for x in serie if x["periodo"] == p.clave), None)
+    if corte is not None and L.get("total") is not None and abs(corte - L["total"]) > 1:
+        L["aviso_serie"] = (f"La gráfica del Excel ({ref}) muestra {corte:,.0f} en {p.corto} y el total de la tabla es "
+                            f"{L['total']:,.0f}: la gráfica toma otra fila.").replace(",", ".")
+    return L
+
 # ------------------------------------------------------------------ liquidez
 
 def extraer_liquidez(lib: Libro, p: Periodo):
@@ -718,6 +782,7 @@ def extraer(ruta_excel: str, periodo: Periodo | None = None, meta: dict | None =
         "retencion": nativo_o_receta("retencion", lambda: extraer_retencion(lib), []),
         "caja_menor": opcional("caja_menor", lambda: extraer_caja_menor(lib), {"fecha_arqueo": None}),
     }
+    modelo["liquidez"] = _liquidez_con_grafica(lib, modelo["liquidez"], p)
     if faltantes:
         modelo["faltantes"] = faltantes
     return modelo, lib

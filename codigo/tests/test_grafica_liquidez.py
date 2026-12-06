@@ -43,3 +43,45 @@ def _tendencias(cats):
 def test_tendencia_solo_desde_tres_meses():
     assert _tendencias(["dic-25", "oct-26"]) == 0
     assert _tendencias(["dic-25", "mar-26", "oct-26"]) == 1
+
+
+def _libro_con_grafica(tmp_path, ocultar=None):
+    from datetime import datetime
+    import openpyxl
+    from openpyxl.chart import LineChart, Reference
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "CUADRO EFECTIVO"
+    meses = [datetime(2025, 12, 1)] + [datetime(2026, m, 1) for m in range(1, 11)]
+    for i, (f, v) in enumerate(zip(meses, range(-11, 0)), start=5):
+        ws.cell(i, 15, f)
+        ws.cell(i, 16, v * 1.0e6)
+    ch = LineChart()
+    ch.add_data(Reference(ws, min_col=16, min_row=5, max_row=15))
+    ch.set_categories(Reference(ws, min_col=15, min_row=5, max_row=15))
+    ws.add_chart(ch, "R2")
+    if ocultar:
+        ws.column_dimensions[ocultar].hidden = True
+    ruta = tmp_path / "l.xlsx"
+    wb.save(ruta)
+    return ruta
+
+
+def test_serie_de_la_grafica_del_excel(tmp_path):
+    from revisoria.excel import Libro, Periodo
+    from revisoria.extractor import _liquidez_con_grafica
+    lib = Libro(str(_libro_con_grafica(tmp_path)))
+    L = {"_hoja": "CUADRO EFECTIVO", "total": 5.0e6, "serie": [{"periodo": "2025-12", "valor": -11.0e6},
+                                                               {"periodo": "2026-10", "valor": 5.0e6}]}
+    r = _liquidez_con_grafica(lib, L, Periodo(2026, 10))
+    assert [x["periodo"] for x in r["serie"]][:2] == ["2025-12", "2026-01"] and len(r["serie"]) == 11
+    assert r["serie"][-1]["valor"] == -1.0e6 and "otra fila" in r["aviso_serie"]
+    assert "P$5:$P$15" in r["fuente_serie"]
+
+
+def test_grafica_sobre_celdas_ocultas_no_se_usa(tmp_path):
+    from revisoria.excel import Libro, Periodo
+    from revisoria.extractor import _liquidez_con_grafica
+    lib = Libro(str(_libro_con_grafica(tmp_path, ocultar="P")))
+    L = {"_hoja": "CUADRO EFECTIVO", "total": 1.0, "serie": []}
+    assert _liquidez_con_grafica(lib, L, Periodo(2026, 10)) is L
